@@ -163,9 +163,9 @@ class InvestigationViewModel(application: Application) : AndroidViewModel(applic
                 )
             }
         }
+    }
 
-        companion object {
-            private val EXPORT_FORMATS = setOf("txt", "csv", "json", "html")
-        }
+    companion object {
+        private val EXPORT_FORMATS = setOf("txt", "csv", "json", "html")
     }
 }
