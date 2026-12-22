@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">en.gravatar.com</domain>
+        <domain includeSubdomains="true">promodj.com</domain>
+        <domain includeSubdomains="true">www.wikidot.com</domain>
+        <domain includeSubdomains="true">www.authorstream.com</domain>
+        <domain includeSubdomains="true">dating.ru</domain>
+        <domain includeSubdomains="true">forum.igromania.ru</domain>
+        <domain includeSubdomains="true">uid.me</domain>
+    </domain-config>
+</network-security-config>
