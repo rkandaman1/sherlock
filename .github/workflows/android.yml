@@ -34,8 +34,6 @@ jobs:
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - name: Run Android UI tests
         uses: reactivecircus/android-emulator-runner@v2
-        env:
-          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 29
           target: google_apis
@@ -43,8 +41,9 @@ jobs:
           profile: pixel_2
           ram-size: 2048
           cores: 2
-          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           emulator-boot-timeout: 900
+          pre-emulator-launch-script: sudo chmod 666 /dev/kvm
           script: cd android && ./gradlew --no-daemon :app:connectedDebugAndroidTest
       - name: Upload debug APK and test reports
         if: always()
