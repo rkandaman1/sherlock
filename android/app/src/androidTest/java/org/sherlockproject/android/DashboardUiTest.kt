@@ -1,7 +1,7 @@
 package org.sherlockproject.android
 
 import android.app.Application
-import androidx.compose.ui.test.assertExists
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -23,10 +23,10 @@ class DashboardUiTest {
 
     @Test
     fun dashboardExplainsUsernameMatchLimitations() {
-        composeRule.onNodeWithText("Username investigation").assertExists()
+        composeRule.onNodeWithText("Username investigation").assertIsDisplayed()
         composeRule.onNodeWithText(
             "A username match does not establish that profiles belong to the same person."
-        ).assertExists()
+        ).assertIsDisplayed()
     }
 
     @Test
@@ -47,27 +47,27 @@ class DashboardUiTest {
             )
         }
 
-        composeRule.onNodeWithText("Profile details").assertExists()
-        composeRule.onNodeWithText("Username searched: alice").assertExists()
-        composeRule.onNodeWithText("Result: INCONCLUSIVE").assertExists()
-        composeRule.onNodeWithText("HTTP response: 429").assertExists()
-        composeRule.onNodeWithText("Rate limited").assertExists()
+        composeRule.onNodeWithText("Profile details").assertIsDisplayed()
+        composeRule.onNodeWithText("Username searched: alice").assertIsDisplayed()
+        composeRule.onNodeWithText("Result: INCONCLUSIVE").assertIsDisplayed()
+        composeRule.onNodeWithText("HTTP response: 429").assertIsDisplayed()
+        composeRule.onNodeWithText("Rate limited").assertIsDisplayed()
     }
 
     @Test
     fun settingsExposeLimitsAndUpstreamSiteDatabaseManagement() {
         composeRule.onNodeWithText("Settings").performClick()
-        composeRule.onNodeWithText("Timeout (seconds)").assertExists()
-        composeRule.onNodeWithText("Concurrent requests (max 20)").assertExists()
-        composeRule.onNodeWithText("Delay between requests (ms)").assertExists()
-        composeRule.onNodeWithText("Update site definitions").assertExists()
+        composeRule.onNodeWithText("Timeout (seconds)").assertIsDisplayed()
+        composeRule.onNodeWithText("Concurrent requests (max 20)").assertIsDisplayed()
+        composeRule.onNodeWithText("Delay between requests (ms)").assertIsDisplayed()
+        composeRule.onNodeWithText("Update site definitions").assertIsDisplayed()
 
         composeRule.onNodeWithTag("setting-timeout")
             .performTextReplacement("121")
-        composeRule.onNodeWithText("Timeout must be between 1 and 120 seconds.").assertExists()
+        composeRule.onNodeWithText("Timeout must be between 1 and 120 seconds.").assertIsDisplayed()
 
         composeRule.onNodeWithText("JSON").performClick()
-        composeRule.onNodeWithText("Preferred export format: JSON").assertExists()
+        composeRule.onNodeWithText("Preferred export format: JSON").assertIsDisplayed()
     }
 
     @Test
