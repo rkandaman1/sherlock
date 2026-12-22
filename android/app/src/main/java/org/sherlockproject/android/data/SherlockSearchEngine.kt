@@ -2,15 +2,15 @@ package org.sherlockproject.android.data
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -25,7 +25,6 @@ import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
-import java.util.regex.Pattern
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -44,69 +43,90 @@ class SherlockSearchEngine(
             { _, _, _, _, _ -> }
     ): List<ProbeResult> = coroutineScope {
         require(usernames.isNotEmpty()) { "Enter at least one username." }
-        val total = siteCount * usernames.size
-        val callbackMutex = Semaphore(1)
-        val requestPacer = RequestPacer(settings.delayMillis)
-        val client = clientFactory(settings)
-        var completed = 0
-        val results = ArrayList<ProbeResult>(total)
-        usernames.forEachIndexed { usernameIndex, username ->
-            currentCoroutineContext().ensureActive()
-            results += searchInternal(username, settings, requestPacer, client) { result, _, _ ->
-                callbackMutex.acquire()
-                try {
-                    completed++
-                    onResult(username, usernameIndex, result, completed, total)
-                } finally {
-                    callbackMutex.release()
-                }
-            }
-        }
-        results
+        runJobs(usernames, settings, onResult)
     }
 
     suspend fun search(
         username: String,
         settings: SearchSettings,
         onResult: suspend (ProbeResult, completed: Int, total: Int) -> Unit = { _, _, _ -> }
-    ): List<ProbeResult> = searchInternal(
-        username, settings, RequestPacer(settings.delayMillis), clientFactory(settings), onResult
-    )
-
-    private suspend fun searchInternal(
-        username: String,
-        settings: SearchSettings,
-        requestPacer: RequestPacer,
-        client: OkHttpClient,
-        onResult: suspend (ProbeResult, completed: Int, total: Int) -> Unit
     ): List<ProbeResult> = coroutineScope {
-        require(username.isNotBlank()) { "Enter at least one username." }
-        require(settings.timeoutSeconds in 1..120) { "Timeout must be between 1 and 120 seconds." }
-        require(settings.maxConcurrentRequests in 1..20) { "Concurrency must be between 1 and 20." }
-        require(settings.delayMillis in 0L..10_000L) { "Delay must be between 0 and 10000 milliseconds." }
+        runJobs(listOf(username), settings) { _, _, result, completed, total ->
+            onResult(result, completed, total)
+        }
+    }
 
-        val semaphore = Semaphore(settings.maxConcurrentRequests)
+    private suspend fun runJobs(
+        usernames: List<String>,
+        settings: SearchSettings,
+        onResult: suspend (
+            username: String,
+            usernameIndex: Int,
+            result: ProbeResult,
+            completed: Int,
+            total: Int
+        ) -> Unit
+    ): List<ProbeResult> = coroutineScope {
+        validateSettings(settings)
+        require(usernames.all(String::isNotBlank)) { "Enter at least one username." }
+        val total = siteCount * usernames.size
+        val jobs = Channel<ProbeJob>(capacity = settings.maxConcurrentRequests)
+        val orderedResults = arrayOfNulls<ProbeResult>(total)
+        val callbackMutex = Mutex()
+        val requestPacer = RequestPacer(settings.delayMillis)
+        val client = clientFactory(settings)
         var completed = 0
-        val results = catalog.map { site ->
-            async(Dispatchers.IO) {
-                globalRequestSemaphore.acquire()
-                try {
-                    semaphore.acquire()
+
+        val workers = List(settings.maxConcurrentRequests) {
+            launch(Dispatchers.IO) {
+                for (job in jobs) {
+                    currentCoroutineContext().ensureActive()
+                    globalRequestSemaphore.acquire()
                     try {
                         requestPacer.waitForTurn()
-                        val result = probe(site, username, client)
-                        synchronized(this@coroutineScope) { ++completed }
-                        onResult(result, completed, catalog.size)
-                        result
+                        val result = probe(job.site, job.username, client)
+                        orderedResults[job.resultIndex] = result
+                        callbackMutex.lock()
+                        try {
+                            completed++
+                            onResult(job.username, job.usernameIndex, result, completed, total)
+                        } finally {
+                            callbackMutex.unlock()
+                        }
                     } finally {
-                        semaphore.release()
+                        globalRequestSemaphore.release()
                     }
-                } finally {
-                    globalRequestSemaphore.release()
                 }
             }
-        }.awaitAll()
-        results
+        }
+
+        usernames.forEachIndexed { usernameIndex, username ->
+            catalog.forEachIndexed { siteIndex, site ->
+                currentCoroutineContext().ensureActive()
+                jobs.send(
+                    ProbeJob(
+                        username = username,
+                        usernameIndex = usernameIndex,
+                        site = site,
+                        resultIndex = usernameIndex * siteCount + siteIndex
+                    )
+                )
+            }
+        }
+        jobs.close()
+        workers.joinAll()
+        orderedResults.map { it ?: error("A site check did not produce a result.") }
+    }
+
+    private data class ProbeJob(
+        val username: String,
+        val usernameIndex: Int,
+        val site: SiteDefinition,
+        val resultIndex: Int
+    )
+
+    private fun validateSettings(settings: SearchSettings) {
+        settings.validationError()?.let { throw IllegalArgumentException(it) }
     }
 
     private suspend fun probe(
@@ -119,7 +139,7 @@ class SherlockSearchEngine(
             .replace("+", "%20")
         val profileUrl = site.profileUrl.replace("{}", encodedUsername)
         if (site.regexCheck != null && !runCatching {
-                Pattern.compile(site.regexCheck).matcher(username).find()
+                SiteManifestParser.compileUsernamePattern(site.regexCheck).matcher(username).find()
             }.getOrDefault(false)
         ) {
             return ProbeResult(username, site.name, profileUrl, ResultStatus.INVALID_USERNAME, null, now)
@@ -132,11 +152,21 @@ class SherlockSearchEngine(
         if (!isHttpUrl(profileUrl)) {
             return ProbeResult(username, site.name, profileUrl, ResultStatus.INCONCLUSIVE, null, now, "Invalid profile URL")
         }
-        val method = site.requestMethod ?: if ("status_code" in site.errorType) "HEAD" else "GET"
+        val method = site.requestMethod ?: if (
+            site.errorType == listOf("status_code")
+        ) "HEAD" else "GET"
+        if (method !in SUPPORTED_METHODS) {
+            return ProbeResult(
+                username, site.name, profileUrl, ResultStatus.INCONCLUSIVE, null, now,
+                "Unsupported request method: $method"
+            )
+        }
         val payload = site.requestPayload?.let { interpolate(it, username) }
         val body = payload?.let {
             toJson(it).toRequestBody("application/json; charset=utf-8".toMediaType())
-        }
+        } ?: if (method == "POST" || method == "PUT") {
+            ByteArray(0).toRequestBody(null)
+        } else null
         val requestBuilder = Request.Builder().url(url)
             .header("User-Agent", USER_AGENT)
         site.headers.forEach(requestBuilder::header)
@@ -160,23 +190,12 @@ class SherlockSearchEngine(
                 val truncated = hasMoreThanLimit || responseBytes.size > MAX_RESPONSE_BYTES
                 val text = responseBytes.copyOf(minOf(responseBytes.size, MAX_RESPONSE_BYTES))
                     .toString(StandardCharsets.UTF_8)
-                val status = when {
-                    truncated -> ResultStatus.INCONCLUSIVE
-                    WAF_MARKERS.any(text::contains) -> ResultStatus.INCONCLUSIVE
-                    site.errorType.any { it !in SUPPORTED_RULES } -> ResultStatus.INCONCLUSIVE
-                    "message" in site.errorType ->
-                        if (site.errorMessages.any(text::contains)) ResultStatus.NOT_FOUND else ResultStatus.FOUND
-                    "status_code" in site.errorType ->
-                        if (response.code in site.errorCodes || response.code !in 200..299) {
-                            ResultStatus.NOT_FOUND
-                        } else ResultStatus.FOUND
-                    "response_url" in site.errorType ->
-                        if (response.code in 200..299) ResultStatus.FOUND else ResultStatus.NOT_FOUND
-                    else -> ResultStatus.INCONCLUSIVE
-                }
+                val status = classify(site, response.code, text, truncated)
                 ProbeResult(
                     username, site.name, profileUrl, status, response.code, now,
-                    if (status == ResultStatus.INCONCLUSIVE) "The website response could not be classified reliably." else null
+                    if (status == ResultStatus.INCONCLUSIVE) {
+                        "The website response could not be classified reliably (HTTP ${response.code})."
+                    } else null
                 )
             }
         } catch (cancelled: CancellationException) {
@@ -184,6 +203,33 @@ class SherlockSearchEngine(
         } catch (error: Exception) {
             ProbeResult(username, site.name, profileUrl, ResultStatus.ERROR, null, now, error.message ?: "Network request failed")
         }
+    }
+
+    private fun classify(site: SiteDefinition, httpStatus: Int, body: String, truncated: Boolean): ResultStatus {
+        if (truncated || WAF_MARKERS.any(body::contains) ||
+            site.errorType.any { it !in SUPPORTED_RULES } ||
+            httpStatus in AMBIGUOUS_HTTP_STATUSES
+        ) return ResultStatus.INCONCLUSIVE
+
+        var status: ResultStatus? = null
+        if ("message" in site.errorType) {
+            status = if (site.errorMessages.any(body::contains)) {
+                ResultStatus.NOT_FOUND
+            } else {
+                ResultStatus.FOUND
+            }
+        }
+        if ("status_code" in site.errorType && status != ResultStatus.NOT_FOUND) {
+            status = if (httpStatus in site.errorCodes || httpStatus !in 200..299) {
+                ResultStatus.NOT_FOUND
+            } else {
+                ResultStatus.FOUND
+            }
+        }
+        if ("response_url" in site.errorType && status != ResultStatus.NOT_FOUND) {
+            status = if (httpStatus in 200..299) ResultStatus.FOUND else ResultStatus.NOT_FOUND
+        }
+        return status ?: ResultStatus.INCONCLUSIVE
     }
 
     private fun isHttpUrl(value: String): Boolean = runCatching {
@@ -239,6 +285,8 @@ class SherlockSearchEngine(
 
     companion object {
         private val SUPPORTED_RULES = setOf("message", "status_code", "response_url")
+        private val SUPPORTED_METHODS = setOf("GET", "HEAD", "POST", "PUT")
+        private val AMBIGUOUS_HTTP_STATUSES = setOf(401, 403, 408, 429) + (500..599)
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
         private const val MAX_RESPONSE_BYTES = 1_048_576

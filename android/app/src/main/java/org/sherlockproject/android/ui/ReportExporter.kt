@@ -51,9 +51,9 @@ object ReportExporter {
                 appendLine("<h1>Sherlock username investigation</h1><p>Search date: ${html(date)}</p>")
                 appendLine("<p>Usernames: ${html((0 until usernames.length()).joinToString { usernames.getString(it) })}</p>")
                 appendLine("<p>Websites checked: ${results.size}; findings: ${results.count { it.status == "FOUND" }}</p>")
-                appendLine("<p>${html(IDENTIFICATION_WARNING)}</p><table><thead><tr><th>Username</th><th>Website</th><th>Status</th><th>Profile</th><th>HTTP</th><th>Details</th></tr></thead><tbody>")
+                appendLine("<p>${html(IDENTIFICATION_WARNING)}</p><table><thead><tr><th>Username</th><th>Website</th><th>Status</th><th>Profile</th><th>HTTP</th><th>Searched at (UTC epoch ms)</th><th>Details</th></tr></thead><tbody>")
                 results.forEach { result ->
-                    appendLine("<tr><td>${html(result.username)}</td><td>${html(result.siteName)}</td><td>${html(result.status)}</td><td><a href=\"${html(result.profileUrl)}\">${html(result.profileUrl)}</a></td><td>${result.httpStatus ?: ""}</td><td>${html(result.details.orEmpty())}</td></tr>")
+                    appendLine("<tr><td>${html(result.username)}</td><td>${html(result.siteName)}</td><td>${html(result.status)}</td><td><a href=\"${html(result.profileUrl)}\">${html(result.profileUrl)}</a></td><td>${result.httpStatus ?: ""}</td><td>${result.searchedAt}</td><td>${html(result.details.orEmpty())}</td></tr>")
                 }
                 appendLine("</tbody></table></body></html>")
             }
@@ -64,7 +64,12 @@ object ReportExporter {
                 appendLine("Websites checked: ${results.size}")
                 appendLine("Findings: ${results.count { it.status == "FOUND" }}")
                 appendLine(IDENTIFICATION_WARNING)
-                results.forEach { appendLine("${it.username} | ${it.siteName} | ${it.status} | ${it.profileUrl} | HTTP ${it.httpStatus ?: "-"}") }
+                results.forEach {
+                    appendLine(
+                        "${it.username} | ${it.siteName} | ${it.status} | ${it.profileUrl} | " +
+                            "HTTP ${it.httpStatus ?: "-"} | ${it.searchedAt} | ${it.details.orEmpty()}"
+                    )
+                }
             }
         }
     }

@@ -10,6 +10,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,8 +21,16 @@ import org.json.JSONArray
 import org.sherlockproject.android.SherlockApplication
 import org.sherlockproject.android.data.InvestigationEntity
 import org.sherlockproject.android.data.SearchSettings
+import org.sherlockproject.android.data.SiteDatabaseInfo
+import org.sherlockproject.android.data.SiteUpdateResult
 import org.sherlockproject.android.worker.SearchWorker
 import java.util.UUID
+
+data class SiteUpdateUiState(
+    val updating: Boolean = false,
+    val message: String? = null,
+    val error: Boolean = false
+)
 
 class InvestigationViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as SherlockApplication
@@ -38,6 +47,12 @@ class InvestigationViewModel(application: Application) : AndroidViewModel(applic
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val preferences = application.getSharedPreferences("settings", 0)
+    private val _siteUpdateState = MutableStateFlow(SiteUpdateUiState())
+    val siteUpdateState = _siteUpdateState.asStateFlow()
+    private val _preferredExportFormat = MutableStateFlow(
+        preferences.getString("export_format", "csv") ?: "csv"
+    )
+    val preferredExportFormat = _preferredExportFormat.asStateFlow()
     val settings: SearchSettings
         get() = SearchSettings(
             timeoutSeconds = preferences.getInt("timeout", 15),
@@ -47,6 +62,7 @@ class InvestigationViewModel(application: Application) : AndroidViewModel(applic
     private val _darkTheme = MutableStateFlow(preferences.getBoolean("dark_theme", true))
     val darkTheme = _darkTheme.asStateFlow()
     val siteCount: Int get() = app.searchEngine.siteCount
+    val siteDatabaseInfo: SiteDatabaseInfo get() = app.catalog.currentInfo()
     val selectedInvestigationId: String? get() = selectedId.value
 
     fun select(id: String) {
@@ -59,10 +75,7 @@ class InvestigationViewModel(application: Application) : AndroidViewModel(applic
         if (usernames.size > 50) return "Search up to 50 usernames per investigation."
         if (usernames.any { it.length > 100 }) return "Each username must be 100 characters or fewer."
         val currentSettings = settings
-        if (currentSettings.timeoutSeconds !in 1..120 ||
-            currentSettings.maxConcurrentRequests !in 1..20 ||
-            currentSettings.delayMillis !in 0L..10_000L
-        ) return "Check the timeout, concurrency, and delay settings."
+        currentSettings.validationError()?.let { return it }
 
         val id = UUID.randomUUID().toString()
         viewModelScope.launch {
@@ -97,23 +110,62 @@ class InvestigationViewModel(application: Application) : AndroidViewModel(applic
     fun clearHistory() {
         viewModelScope.launch {
             investigations.value.forEach { workManager.cancelUniqueWork(it.id) }
-            dao.clearResults()
-            dao.clearInvestigations()
+            dao.clearHistory()
             selectedId.value = null
         }
     }
 
     fun updateSetting(key: String, value: Int) {
-        preferences.edit().putInt(key, value).apply()
+        val valid = when (key) {
+            "timeout" -> value in 1..120
+            "concurrency" -> value in 1..20
+            else -> false
+        }
+        if (valid) preferences.edit().putInt(key, value).apply()
     }
 
     fun updateDelay(value: Long) {
-        preferences.edit().putLong("delay", value).apply()
+        if (value in 0L..10_000L) preferences.edit().putLong("delay", value).apply()
+    }
+
+    fun updateExportFormat(format: String) {
+        if (format in EXPORT_FORMATS) {
+            preferences.edit().putString("export_format", format).apply()
+            _preferredExportFormat.value = format
+        }
     }
 
     fun toggleTheme() {
         val updated = !_darkTheme.value
         preferences.edit().putBoolean("dark_theme", updated).apply()
         _darkTheme.value = updated
+    }
+
+    fun updateSiteDefinitions() {
+        if (_siteUpdateState.value.updating) return
+        viewModelScope.launch {
+            _siteUpdateState.value = SiteUpdateUiState(updating = true)
+            try {
+                val result: SiteUpdateResult = app.updateSiteDefinitions()
+                _siteUpdateState.value = SiteUpdateUiState(
+                    message = if (result.changed) {
+                        "Updated to ${result.info.version} (${result.info.siteCount} sites)."
+                    } else {
+                        "Site definitions are already current (${result.info.version})."
+                    }
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _siteUpdateState.value = SiteUpdateUiState(
+                    message = "Site update failed: ${error.message ?: "Network or database error."}",
+                    error = true
+                )
+            }
+        }
+
+        companion object {
+            private val EXPORT_FORMATS = setOf("txt", "csv", "json", "html")
+        }
     }
 }

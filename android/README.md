@@ -15,11 +15,11 @@ Enter one username or paste multiple usernames separated by whitespace or commas
 
 Only public profile endpoints are queried. The app does not log in, defeat CAPTCHAs, or bypass access controls. A username match does not establish that profiles belong to the same person. Website responses can change and false positives/negatives are possible; obey each site's terms and rate limits.
 
-The bundled `app/src/main/assets/data.json` is copied from Sherlock's upstream site manifest at the time of this release. Refreshing site definitions from the app is not yet available; update the asset from the upstream project and review the manifest before distributing a new build.
+The bundled `app/src/main/assets/data.json` is a snapshot of Sherlock's supported site manifest. From **Settings → Update site definitions**, the app can download the official upstream manifest at `sherlock-project/sherlock`'s `master` branch. It validates the JSON, URLs, regular expressions, request methods, size, and site count before atomically replacing the on-device copy. The displayed version is a truncated SHA-256 digest; an invalid or unavailable update leaves the previous database intact.
 
 ## Current scope
 
-This initial Android phase includes the native search dashboard, bulk username input, bounded parallel probes, local history, cancellation, filters, settings, browser links, SAF report export, and JVM/emulator UI tests. Site-definition self-updates and detailed per-site response views remain follow-up work. A signed release APK is produced only when the repository owner supplies signing secrets. Some manifest targets may reject automated requests, rate-limit, or change detection behavior at any time.
+The native client includes the manifest-driven search engine, parallel single/bulk investigations with a shared concurrency limit and request pacing, local Room history, cancellation, per-username progress, result filters, profile details, browser links, validated settings, site-definition updates, and TXT/CSV/JSON/HTML exports. Some public sites may rate-limit or block automated requests; these responses are reported as inconclusive rather than being presented as reliable matches. A signed release APK is built only when the repository owner supplies signing secrets.
 
 ## Attribution and license
 

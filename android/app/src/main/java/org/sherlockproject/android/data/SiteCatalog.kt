@@ -1,52 +1,71 @@
 package org.sherlockproject.android.data
 
 import android.content.Context
-import org.json.JSONArray
-import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
-class SiteCatalog(private val context: Context) {
-    fun load(): List<SiteDefinition> {
-        val source = context.assets.open("data.json").bufferedReader().use { it.readText() }
-        val json = JSONObject(source)
-        return json.keys().asSequence()
-            .filterNot { it.startsWith('$') }
-            .map { name ->
-                val site = json.getJSONObject(name)
-                SiteDefinition(
-                    name = name,
-                    profileUrl = site.getString("url"),
-                    probeUrl = site.optString("urlProbe").takeIf(String::isNotBlank),
-                    homeUrl = site.getString("urlMain"),
-                    claimedUsername = site.getString("username_claimed"),
-                    errorType = site.getStringOrArray("errorType"),
-                    errorMessages = site.getStringOrArray("errorMsg"),
-                    errorCodes = site.getIntOrArray("errorCode"),
-                    regexCheck = site.optString("regexCheck").takeIf(String::isNotBlank),
-                    requestMethod = site.optString("request_method").takeIf(String::isNotBlank),
-                    requestPayload = site.opt("request_payload")?.takeUnless { it === JSONObject.NULL },
-                    headers = site.optJSONObject("headers")?.let(::stringMap).orEmpty(),
-                    isNsfw = site.optBoolean("isNSFW", false)
-                )
+data class SiteDatabaseInfo(
+    val version: String,
+    val siteCount: Int,
+    val updatedAt: Long?,
+    val isBundled: Boolean
+)
+
+interface SiteManifestStore {
+    fun currentInfo(): SiteDatabaseInfo
+    fun install(source: String): SiteDatabaseInfo
+}
+
+class SiteCatalog(private val context: Context) : SiteManifestStore {
+    private val installedFile = File(context.filesDir, "site-data.json")
+    @Volatile
+    private var cachedInfo: SiteDatabaseInfo? = null
+
+    fun load(): List<SiteDefinition> = SiteManifestParser.parse(readActiveSource())
+
+    override fun currentInfo(): SiteDatabaseInfo = cachedInfo ?: synchronized(this) {
+        cachedInfo ?: readActiveSource().let { source ->
+            SiteDatabaseInfo(
+                version = SiteManifestParser.version(source),
+                siteCount = SiteManifestParser.parse(source).size,
+                updatedAt = installedFile.takeIf(File::exists)?.lastModified(),
+                isBundled = !installedFile.exists()
+            ).also { cachedInfo = it }
+        }
+    }
+
+    override fun install(source: String): SiteDatabaseInfo {
+        val definitions = SiteManifestParser.parse(source)
+        val temporaryFile = File(context.filesDir, "site-data.json.tmp")
+        try {
+            FileOutputStream(temporaryFile).use { output ->
+                output.write(source.toByteArray(StandardCharsets.UTF_8))
+                output.fd.sync()
             }
-            .toList()
-    }
-
-    private fun JSONObject.getStringOrArray(key: String): List<String> {
-        if (!has(key)) return emptyList()
-        return when (val value = get(key)) {
-            is JSONArray -> (0 until value.length()).map(value::getString)
-            else -> listOf(value.toString())
+            Files.move(
+                temporaryFile.toPath(),
+                installedFile.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING
+            )
+        } finally {
+            if (temporaryFile.exists()) temporaryFile.delete()
         }
+        return SiteDatabaseInfo(
+            version = SiteManifestParser.version(source),
+            siteCount = definitions.size,
+            updatedAt = installedFile.lastModified(),
+            isBundled = false
+        ).also { cachedInfo = it }
     }
 
-    private fun JSONObject.getIntOrArray(key: String): List<Int> {
-        if (!has(key)) return emptyList()
-        return when (val value = get(key)) {
-            is JSONArray -> (0 until value.length()).map(value::getInt)
-            else -> listOf((value as Number).toInt())
+    private fun readActiveSource(): String =
+        if (installedFile.exists()) {
+            installedFile.readText(StandardCharsets.UTF_8)
+        } else {
+            context.assets.open("data.json").bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
         }
-    }
-
-    private fun stringMap(value: JSONObject): Map<String, String> =
-        value.keys().asSequence().associateWith { value.getString(it) }
 }

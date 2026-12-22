@@ -1,16 +1,22 @@
 package org.sherlockproject.android.data
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class SherlockSearchEngineTest {
     private lateinit var server: MockWebServer
@@ -60,6 +66,28 @@ class SherlockSearchEngineTest {
     }
 
     @Test
+    fun upstreamPythonOpenEndedRegexRangesAreSupported() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200))
+        val result = engine(regex = "^[a-z]{,8}$").search("alice", settings).single()
+
+        assertEquals(ResultStatus.FOUND, result.status)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun invalidSearchSettingsAreRejectedBeforeNetworkAccess() = runBlocking {
+        val failure = runCatching {
+            engine(rule = "status_code").search(
+                "person",
+                SearchSettings(timeoutSeconds = 15, maxConcurrentRequests = 21, delayMillis = 0)
+            )
+        }.exceptionOrNull()
+
+        assertTrue(failure is IllegalArgumentException)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
     fun httpErrorCodeMeansNotFoundForStatusRule() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(404))
         val result = engine(rule = "status_code").search("person", settings).single()
@@ -67,6 +95,40 @@ class SherlockSearchEngineTest {
         assertEquals(ResultStatus.NOT_FOUND, result.status)
         assertEquals(404, result.httpStatus)
         assertEquals("HEAD", server.takeRequest().method)
+    }
+
+    @Test
+    fun forbiddenAndRateLimitedResponsesAreInconclusive() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(403))
+        server.enqueue(MockResponse().setResponseCode(429))
+        val searchEngine = engine(rule = "status_code")
+
+        assertEquals(ResultStatus.INCONCLUSIVE, searchEngine.search("person", settings).single().status)
+        assertEquals(ResultStatus.INCONCLUSIVE, searchEngine.search("person", settings).single().status)
+    }
+
+    @Test
+    fun responseUrlRuleDoesNotFollowRedirectsForMissingProfiles() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "/login"))
+        val result = engine(rule = "response_url").search("person", settings).single()
+
+        assertEquals(ResultStatus.NOT_FOUND, result.status)
+        assertEquals(302, result.httpStatus)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun combinedSherlockRulesRetainUpstreamDetectionPrecedence() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(404).setBody("No profile"))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("missing profile marker"))
+        val searchEngine = engine(
+            rule = "message",
+            rules = listOf("message", "status_code"),
+            errorMessages = listOf("missing profile marker")
+        )
+
+        assertEquals(ResultStatus.NOT_FOUND, searchEngine.search("alice", settings).single().status)
+        assertEquals(ResultStatus.NOT_FOUND, searchEngine.search("bob", settings).single().status)
     }
 
     @Test
@@ -111,23 +173,53 @@ class SherlockSearchEngineTest {
 
     @Test
     fun multipleUsernamesCanBeSearchedIndependently() = runBlocking {
-        server.enqueue(MockResponse().setBody("<h1>present</h1>"))
-        server.enqueue(MockResponse().setBody("an active account"))
+        val bothRequestsArrived = CountDownLatch(2)
+        val activeRequests = AtomicInteger()
+        val maxActiveRequests = AtomicInteger()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val active = activeRequests.incrementAndGet()
+                maxActiveRequests.updateAndGet { current -> maxOf(current, active) }
+                bothRequestsArrived.countDown()
+                bothRequestsArrived.await(2, TimeUnit.SECONDS)
+                activeRequests.decrementAndGet()
+                return if (request.path == "/users/alice") {
+                    MockResponse().setBody("<h1>present</h1>")
+                } else {
+                    MockResponse().setBody("an active account")
+                }
+            }
+        }
         val searchEngine = engine(rule = "message", errorMessages = listOf("present", "missing"))
+        val bulkSettings = SearchSettings(timeoutSeconds = 1, maxConcurrentRequests = 2, delayMillis = 0)
 
         val progress = mutableListOf<Triple<String, Int, Int>>()
-        val results = searchEngine.searchBulk(listOf("alice", "bob"), settings) { username, index, _, complete, total ->
+        val results = searchEngine.searchBulk(listOf("alice", "bob"), bulkSettings) { username, index, _, complete, total ->
             progress += Triple(username, index, complete)
             assertEquals(2, total)
         }
 
         assertEquals(listOf("alice", "bob"), results.map { it.username })
         assertEquals(listOf(ResultStatus.NOT_FOUND, ResultStatus.FOUND), results.map { it.status })
-        assertEquals(listOf(Triple("alice", 0, 1), Triple("bob", 1, 2)), progress)
+        assertEquals(listOf(1, 2), progress.map { it.third }.sorted())
+        assertEquals(setOf("alice", "bob"), progress.map { it.first }.toSet())
+        assertTrue("bulk usernames should be probed concurrently", maxActiveRequests.get() >= 2)
+    }
+
+    @Test
+    fun cancellingSearchCancelsTheInFlightRequest() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val job = async { engine(rule = "status_code").search("person", settings) }
+        server.takeRequest()
+
+        job.cancelAndJoin()
+
+        assertTrue(job.isCancelled)
     }
 
     private fun engine(
         rule: String = "status_code",
+        rules: List<String> = listOf(rule),
         errorMessages: List<String> = emptyList(),
         regex: String? = null,
         client: OkHttpClient? = null,
@@ -140,7 +232,7 @@ class SherlockSearchEngineTest {
                 probeUrl = null,
                 homeUrl = server.url("/").toString(),
                 claimedUsername = "sample",
-                errorType = listOf(rule),
+                errorType = rules,
                 errorMessages = errorMessages,
                 errorCodes = listOf(404),
                 regexCheck = regex,

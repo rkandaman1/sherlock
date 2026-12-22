@@ -34,4 +34,11 @@ data class SearchSettings(
     val timeoutSeconds: Int = 15,
     val maxConcurrentRequests: Int = 8,
     val delayMillis: Long = 100
-)
+) {
+    fun validationError(): String? = when {
+        timeoutSeconds !in 1..120 -> "Timeout must be between 1 and 120 seconds."
+        maxConcurrentRequests !in 1..20 -> "Concurrency must be between 1 and 20."
+        delayMillis !in 0L..10_000L -> "Delay must be between 0 and 10000 milliseconds."
+        else -> null
+    }
+}

@@ -28,7 +28,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v4
       - name: Install Android SDK
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "emulator" "system-images;android-35;google_apis;x86_64"
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "emulator" "system-images;android-29;google_apis;x86_64"
       - name: Run unit tests and assemble debug APK
         working-directory: android
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
@@ -37,10 +37,14 @@ jobs:
         env:
           ANDROID_I_WANT_MY_TCG: "yes"
         with:
-          api-level: 35
+          api-level: 29
           target: google_apis
           arch: x86_64
-          profile: pixel_7_pro
+          profile: pixel_2
+          ram-size: 2048
+          cores: 2
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim
+          emulator-boot-timeout: 900
           script: cd android && ./gradlew --no-daemon :app:connectedDebugAndroidTest
       - name: Upload debug APK and test reports
         if: always()

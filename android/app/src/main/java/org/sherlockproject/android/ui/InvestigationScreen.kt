@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,12 +38,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.sherlockproject.android.data.InvestigationEntity
 import org.sherlockproject.android.data.ProbeResultEntity
 import org.sherlockproject.android.worker.SearchWorker
+import org.json.JSONArray
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import java.text.SimpleDateFormat
@@ -51,10 +54,26 @@ import java.util.Locale
 
 @Composable
 fun InvestigationScreen(viewModel: InvestigationViewModel) {
+    var focusedProfile by remember { mutableStateOf<ProbeResultEntity?>(null) }
+    val profile = focusedProfile
+    if (profile == null) {
+        InvestigationDashboardScreen(viewModel, onOpenProfile = { focusedProfile = it })
+    } else {
+        ProfileDetailScreen(profile, onBack = { focusedProfile = null })
+    }
+}
+
+@Composable
+private fun InvestigationDashboardScreen(
+    viewModel: InvestigationViewModel,
+    onOpenProfile: (ProbeResultEntity) -> Unit
+) {
     val context = LocalContext.current
     val investigations by viewModel.investigations.collectAsStateWithLifecycle()
     val results by viewModel.results.collectAsStateWithLifecycle()
     val darkTheme by viewModel.darkTheme.collectAsStateWithLifecycle()
+    val siteUpdateState by viewModel.siteUpdateState.collectAsStateWithLifecycle()
+    val preferredExportFormat by viewModel.preferredExportFormat.collectAsStateWithLifecycle()
     var usernames by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -90,6 +109,15 @@ fun InvestigationScreen(viewModel: InvestigationViewModel) {
     }
     val createHtml = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/html")) {
         writeReport(it, "html")
+    }
+    fun launchReport(format: String, investigation: InvestigationEntity) {
+        val name = "sherlock-${investigation.id.take(8)}.$format"
+        when (format) {
+            "csv" -> createCsv.launch(name)
+            "json" -> createJson.launch(name)
+            "html" -> createHtml.launch(name)
+            else -> createText.launch(name)
+        }
     }
 
     Column(
@@ -134,27 +162,25 @@ fun InvestigationScreen(viewModel: InvestigationViewModel) {
         }
 
         if (showSettings) {
-            SettingsCard(viewModel, darkTheme)
+            SettingsCard(viewModel, darkTheme, siteUpdateState, preferredExportFormat)
         }
 
         selected?.let { investigation ->
-            InvestigationProgress(investigation, workState, viewModel.siteCount)
+            InvestigationProgress(investigation, workState, results, viewModel.siteCount)
             Row(
                 Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf("txt", "csv", "json", "html").forEach { format ->
-                    OutlinedButton(
-                        onClick = {
-                            val name = "sherlock-${investigation.id.take(8)}.$format"
-                            when (format) {
-                                "csv" -> createCsv.launch(name)
-                                "json" -> createJson.launch(name)
-                                "html" -> createHtml.launch(name)
-                                else -> createText.launch(name)
-                            }
+                    if (format == preferredExportFormat) {
+                        Button(onClick = { launchReport(format, investigation) }) {
+                            Text(format.uppercase())
                         }
-                    ) { Text(format.uppercase()) }
+                    } else {
+                        OutlinedButton(onClick = { launchReport(format, investigation) }) {
+                            Text(format.uppercase())
+                        }
+                    }
                 }
             }
         }
@@ -168,7 +194,8 @@ fun InvestigationScreen(viewModel: InvestigationViewModel) {
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            "${investigation.usernames} · ${investigation.state} · ${investigation.checkedCount} checked",
+                            "${investigation.usernames} · ${investigation.state} · " +
+                                "${investigation.checkedCount} checked · ${investigation.foundCount} found",
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -189,12 +216,16 @@ fun InvestigationScreen(viewModel: InvestigationViewModel) {
                     })
                 }
             }
-            val visibleResults = if (filter == "ALL") results else results.filter { it.status == filter }
+            val visibleResults = when (filter) {
+                "ALL" -> results
+                "NOT_FOUND" -> results.filter { it.status == "NOT_FOUND" || it.status == "INVALID_USERNAME" }
+                else -> results.filter { it.status == filter }
+            }
             LazyColumn(modifier = Modifier.height(480.dp)) {
                 items(
                     visibleResults,
                     key = { "${it.investigationId}:${it.username}:${it.siteName}" }
-                ) { result -> ResultCard(result) }
+                ) { result -> ResultCard(result) { onOpenProfile(result) } }
             }
         }
 
@@ -210,22 +241,28 @@ fun InvestigationScreen(viewModel: InvestigationViewModel) {
 private fun InvestigationProgress(
     investigation: InvestigationEntity,
     workInfo: List<WorkInfo>,
+    results: List<ProbeResultEntity>,
     siteCount: Int
 ) {
     val progress = workInfo.firstOrNull { !it.state.isFinished }?.progress
     val checked = progress?.getInt(SearchWorker.KEY_CHECKED, investigation.checkedCount)
         ?: investigation.checkedCount
     val total = progress?.getInt(SearchWorker.KEY_TOTAL, 0) ?: 0
-    val usernameIndex = progress?.getInt(SearchWorker.KEY_USERNAME_INDEX, -1) ?: -1
-    val usernameCount = progress?.getInt(SearchWorker.KEY_USERNAME_COUNT, 0) ?: 0
     Card {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Progress · ${investigation.state}", style = MaterialTheme.typography.titleMedium)
-            if (usernameIndex >= 0 && usernameCount > 0) {
-                Text("Username ${usernameIndex + 1} of $usernameCount")
-            }
-            Text("$checked / ${if (total > 0) total else "-"} site checks · ${investigation.foundCount} found · ${investigation.errorCount} errors")
+            Text(
+                "$checked / ${if (total > 0) total else "-"} site checks · " +
+                    "${investigation.foundCount} found · ${investigation.errorCount} errors · " +
+                    "${investigation.inconclusiveCount} inconclusive"
+            )
             if (total > 0) LinearProgressIndicator(progress = { (checked.toFloat() / total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+            val usernames = JSONArray(investigation.usernames)
+            repeat(usernames.length()) { index ->
+                val username = usernames.getString(index)
+                val usernameChecked = results.count { it.username == username }
+                Text("$username · $usernameChecked / $siteCount checks")
+            }
             Text("${siteCount} site definitions available", style = MaterialTheme.typography.bodySmall)
             workInfo.firstOrNull { it.state == WorkInfo.State.FAILED }
                 ?.outputData?.getString(SearchWorker.KEY_ERROR)
@@ -235,40 +272,104 @@ private fun InvestigationProgress(
 }
 
 @Composable
-private fun SettingsCard(viewModel: InvestigationViewModel, darkTheme: Boolean) {
+private fun SettingsCard(
+    viewModel: InvestigationViewModel,
+    darkTheme: Boolean,
+    siteUpdateState: SiteUpdateUiState,
+    preferredExportFormat: String
+) {
     var timeout by rememberSaveable { mutableStateOf(viewModel.settings.timeoutSeconds.toString()) }
     var concurrency by rememberSaveable { mutableStateOf(viewModel.settings.maxConcurrentRequests.toString()) }
     var delay by rememberSaveable { mutableStateOf(viewModel.settings.delayMillis.toString()) }
+    var settingsError by rememberSaveable { mutableStateOf<String?>(null) }
     Card {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Search settings", style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
                 timeout,
-                { timeout = it; it.toIntOrNull()?.let { n -> viewModel.updateSetting("timeout", n) } },
+                {
+                    timeout = it
+                    val parsed = it.toIntOrNull()
+                    if (parsed != null && parsed in 1..120) {
+                        viewModel.updateSetting("timeout", parsed)
+                        settingsError = null
+                    } else {
+                        settingsError = "Timeout must be between 1 and 120 seconds."
+                    }
+                },
                 label = { Text("Timeout (seconds)") },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().testTag("setting-timeout")
             )
             OutlinedTextField(
                 concurrency,
-                { concurrency = it; it.toIntOrNull()?.let { n -> viewModel.updateSetting("concurrency", n) } },
+                {
+                    concurrency = it
+                    val parsed = it.toIntOrNull()
+                    if (parsed != null && parsed in 1..20) {
+                        viewModel.updateSetting("concurrency", parsed)
+                        settingsError = null
+                    } else {
+                        settingsError = "Concurrency must be between 1 and 20."
+                    }
+                },
                 label = { Text("Concurrent requests (max 20)") },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().testTag("setting-concurrency")
             )
             OutlinedTextField(
                 delay,
-                { delay = it; it.toLongOrNull()?.let(viewModel::updateDelay) },
+                {
+                    delay = it
+                    val parsed = it.toLongOrNull()
+                    if (parsed != null && parsed in 0L..10_000L) {
+                        viewModel.updateDelay(parsed)
+                        settingsError = null
+                    } else {
+                        settingsError = "Delay must be between 0 and 10000 milliseconds."
+                    }
+                },
                 label = { Text("Delay between requests (ms)") },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().testTag("setting-delay")
             )
+            settingsError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             OutlinedButton(onClick = viewModel::toggleTheme) {
                 Text(if (darkTheme) "Switch to light theme" else "Switch to dark theme")
+            }
+            Text("Preferred export format: ${preferredExportFormat.uppercase()}")
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf("txt", "csv", "json", "html").forEach { format ->
+                    FilterChip(
+                        selected = preferredExportFormat == format,
+                        onClick = { viewModel.updateExportFormat(format) },
+                        label = { Text(format.uppercase()) }
+                    )
+                }
+            }
+            Text(
+                "Site database ${viewModel.siteDatabaseInfo.version} · " +
+                    "${viewModel.siteDatabaseInfo.siteCount} definitions"
+            )
+            OutlinedButton(
+                onClick = viewModel::updateSiteDefinitions,
+                enabled = !siteUpdateState.updating
+            ) {
+                Text(if (siteUpdateState.updating) "Updating site definitions…" else "Update site definitions")
+            }
+            siteUpdateState.message?.let {
+                Text(
+                    it,
+                    color = if (siteUpdateState.error) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
 }
 
 @Composable
-private fun ResultCard(result: ProbeResultEntity) {
+private fun ResultCard(result: ProbeResultEntity, onOpenDetails: () -> Unit) {
     val context = LocalContext.current
     val statusColor = when (result.status) {
         "FOUND" -> MaterialTheme.colorScheme.primary
@@ -294,6 +395,52 @@ private fun ResultCard(result: ProbeResultEntity) {
                     Toast.makeText(context, "Unable to open profile URL.", Toast.LENGTH_SHORT).show()
                 }
             }) { Text(result.profileUrl) }
+            TextButton(onClick = onOpenDetails) { Text("View profile details") }
         }
+    }
+}
+
+@Composable
+fun ProfileDetailScreen(result: ProbeResultEntity, onBack: () -> Unit) {
+    val context = LocalContext.current
+    Column(
+        modifier = Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        OutlinedButton(onClick = onBack) { Text("Back to results") }
+        Text("Profile details", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Card {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Website", style = MaterialTheme.typography.labelMedium)
+                Text(result.siteName, style = MaterialTheme.typography.titleLarge)
+                Text("Username searched: ${result.username}")
+                Text("Result: ${result.status.replace('_', ' ')}")
+                Text("Public profile URL: ${result.profileUrl}")
+                Text("HTTP response: ${result.httpStatus ?: "Not available"}")
+                Text(
+                    "Search timestamp: ${
+                        SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.getDefault())
+                            .format(Date(result.searchedAt))
+                    }"
+                )
+                result.details?.let {
+                    Text("Details", style = MaterialTheme.typography.labelMedium)
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+        OutlinedButton(onClick = {
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(result.profileUrl)))
+            }.onFailure {
+                Toast.makeText(context, "Unable to open profile URL.", Toast.LENGTH_SHORT).show()
+            }
+        }) {
+            Text("Open public profile in browser")
+        }
+        Text(
+            ReportExporter.IDENTIFICATION_WARNING,
+            style = MaterialTheme.typography.bodySmall
+        )
     }
 }

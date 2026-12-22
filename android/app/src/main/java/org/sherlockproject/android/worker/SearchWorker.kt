@@ -36,6 +36,7 @@ class SearchWorker(
         var checked = 0
         var found = 0
         var errors = 0
+        var inconclusive = 0
         val usernameList = (0 until usernames.length()).map(usernames::getString)
 
         return try {
@@ -43,14 +44,24 @@ class SearchWorker(
                 if (isStopped) throw CancellationException("Search cancelled.")
                 checked = completed
                 if (result.status == ResultStatus.FOUND) found++
-                if (result.status == ResultStatus.ERROR || result.status == ResultStatus.INCONCLUSIVE) errors++
-                dao.saveResult(
-                    ProbeResultEntity(
-                        investigationId, result.username, result.siteName, result.profileUrl,
-                        result.status.name, result.httpStatus, result.searchedAt, result.details
-                    )
+                if (result.status == ResultStatus.ERROR) errors++
+                if (result.status == ResultStatus.INCONCLUSIVE) inconclusive++
+                dao.recordResultIfInvestigationExists(
+                    result = ProbeResultEntity(
+                        investigationId = investigationId,
+                        username = result.username,
+                        siteName = result.siteName,
+                        profileUrl = result.profileUrl,
+                        status = result.status.name,
+                        httpStatus = result.httpStatus,
+                        searchedAt = result.searchedAt,
+                        details = result.details
+                    ),
+                    checked = checked,
+                    found = found,
+                    errors = errors,
+                    inconclusive = inconclusive
                 )
-                dao.updateProgress(investigationId, checked, found, errors)
                 setProgress(
                     workDataOf(
                         KEY_CHECKED to checked,
