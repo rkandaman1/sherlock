@@ -1,5 +1,6 @@
 package org.sherlockproject.android.data
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
@@ -209,7 +210,7 @@ class SherlockSearchEngineTest {
     @Test(timeout = 30_000)
     fun cancellingSearchCancelsTheInFlightRequest() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
-        val job = async { engine(rule = "status_code").search("person", settings) }
+        val job = async(Dispatchers.IO) { engine(rule = "status_code").search("person", settings) }
         assertTrue("search request should reach MockWebServer", server.takeRequest(5, TimeUnit.SECONDS) != null)
 
         job.cancelAndJoin()
