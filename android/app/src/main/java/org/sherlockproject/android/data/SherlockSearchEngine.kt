@@ -10,8 +10,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
@@ -55,9 +53,12 @@ class SherlockSearchEngine(
         usernames.forEachIndexed { usernameIndex, username ->
             currentCoroutineContext().ensureActive()
             results += searchInternal(username, settings, requestPacer, client) { result, _, _ ->
-                callbackMutex.withPermit {
+                callbackMutex.acquire()
+                try {
                     completed++
                     onResult(username, usernameIndex, result, completed, total)
+                } finally {
+                    callbackMutex.release()
                 }
             }
         }
@@ -88,14 +89,20 @@ class SherlockSearchEngine(
         var completed = 0
         val results = catalog.map { site ->
             async(Dispatchers.IO) {
-                globalRequestSemaphore.withPermit {
-                    semaphore.withPermit {
+                globalRequestSemaphore.acquire()
+                try {
+                    semaphore.acquire()
+                    try {
                         requestPacer.waitForTurn()
                         val result = probe(site, username, client)
                         synchronized(this@coroutineScope) { ++completed }
                         onResult(result, completed, catalog.size)
                         result
+                    } finally {
+                        semaphore.release()
                     }
+                } finally {
+                    globalRequestSemaphore.release()
                 }
             }
         }.awaitAll()
@@ -204,10 +211,13 @@ class SherlockSearchEngine(
 
         suspend fun waitForTurn() {
             if (delayMillis == 0L) return
-            mutex.withLock {
+            mutex.lock()
+            try {
                 val waitNanos = nextRequestNanos - System.nanoTime()
                 if (waitNanos > 0) delay(waitNanos / 1_000_000L)
                 nextRequestNanos = System.nanoTime() + delayMillis * 1_000_000L
+            } finally {
+                mutex.unlock()
             }
         }
     }
