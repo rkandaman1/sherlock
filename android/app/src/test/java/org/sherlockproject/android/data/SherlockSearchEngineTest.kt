@@ -206,11 +206,11 @@ class SherlockSearchEngineTest {
         assertTrue("bulk usernames should be probed concurrently", maxActiveRequests.get() >= 2)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun cancellingSearchCancelsTheInFlightRequest() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         val job = async { engine(rule = "status_code").search("person", settings) }
-        server.takeRequest()
+        assertTrue("search request should reach MockWebServer", server.takeRequest(5, TimeUnit.SECONDS) != null)
 
         job.cancelAndJoin()
 
