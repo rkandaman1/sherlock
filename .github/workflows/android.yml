@@ -41,6 +41,7 @@ jobs:
           profile: Pixel_2
           script: cd android && ./gradlew --no-daemon :app:connectedDebugAndroidTest
       - name: Upload debug APK and test reports
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: sherlock-android-debug
@@ -50,7 +51,7 @@ jobs:
             android/app/build/test-results/testDebugUnitTest/
             android/app/build/reports/androidTests/connected/debug/
             android/app/build/outputs/androidTest-results/connected/
-          if-no-files-found: error
+          if-no-files-found: warn
       - name: Prepare release signing credentials
         if: env.SIGNING_ENABLED == 'true'
         env:

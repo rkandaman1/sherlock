@@ -37,6 +37,7 @@ class SherlockSearchEngineTest {
         assertEquals(ResultStatus.NOT_FOUND, result.status)
         assertEquals(200, result.httpStatus)
         assertTrue(result.profileUrl.endsWith("/sample-user"))
+        assertEquals("/users/sample-user", server.takeRequest().path)
     }
 
     @Test
@@ -130,7 +131,7 @@ class SherlockSearchEngineTest {
         errorMessages: List<String> = emptyList(),
         regex: String? = null,
         client: OkHttpClient? = null,
-        profileUrl: String = server.url("/users/{}").toString()
+        profileUrl: String = server.url("/users/").toString() + "{}"
     ) = SherlockSearchEngine(
         listOf(
             SiteDefinition(
