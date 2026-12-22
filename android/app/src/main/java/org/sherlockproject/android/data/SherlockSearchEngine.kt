@@ -153,9 +153,11 @@ class SherlockSearchEngine(
 
         return try {
             requestClient.newCall(request).awaitResponse().use { response ->
-                val responseBytes = response.body?.source()?.readByteArray(MAX_RESPONSE_BYTES + 1L)
-                    ?: ByteArray(0)
-                val truncated = responseBytes.size > MAX_RESPONSE_BYTES
+                val source = response.body?.source()
+                val hasMoreThanLimit = source?.request(MAX_RESPONSE_BYTES + 1L) ?: false
+                val bytesToRead = minOf(source?.buffer?.size ?: 0L, MAX_RESPONSE_BYTES + 1L)
+                val responseBytes = source?.buffer?.readByteArray(bytesToRead) ?: ByteArray(0)
+                val truncated = hasMoreThanLimit || responseBytes.size > MAX_RESPONSE_BYTES
                 val text = responseBytes.copyOf(minOf(responseBytes.size, MAX_RESPONSE_BYTES))
                     .toString(StandardCharsets.UTF_8)
                 val status = when {
@@ -202,7 +204,7 @@ class SherlockSearchEngine(
 
     private fun toJson(value: Any): String = when (value) {
         is JSONObject, is JSONArray -> value.toString()
-        else -> JSONObject.wrap(value).toString()
+        else -> JSONObject.wrap(value)?.toString() ?: "null"
     }
 
     private class RequestPacer(private val delayMillis: Long) {
