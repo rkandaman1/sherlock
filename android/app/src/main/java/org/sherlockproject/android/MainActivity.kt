@@ -26,8 +26,9 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun SherlockTheme(dark: Boolean) {
+private fun SherlockTheme(dark: Boolean, content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = if (dark) darkColorScheme() else lightColorScheme()
+        colorScheme = if (dark) darkColorScheme() else lightColorScheme(),
+        content = content
     )
 }

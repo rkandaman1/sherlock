@@ -34,12 +34,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.work.getWorkInfosForUniqueWorkFlow
 import org.sherlockproject.android.data.InvestigationEntity
 import org.sherlockproject.android.data.ProbeResultEntity
 import org.sherlockproject.android.worker.SearchWorker
@@ -63,8 +63,8 @@ fun InvestigationScreen(viewModel: InvestigationViewModel) {
         ?: investigations.firstOrNull()
     LaunchedEffect(selected?.id) { selected?.let { viewModel.select(it.id) } }
     val workState by selected?.let { id ->
-        WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(id.id)
-            .collectAsState(initial = emptyList())
+        WorkManager.getInstance(context).getWorkInfosForUniqueWorkLiveData(id.id)
+            .observeAsState(emptyList())
     } ?: remember { mutableStateOf(emptyList<WorkInfo>()) }
     val active = workState.any { !it.state.isFinished }
 
