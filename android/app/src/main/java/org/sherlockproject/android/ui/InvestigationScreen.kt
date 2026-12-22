@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -91,7 +93,7 @@ fun InvestigationScreen(viewModel: InvestigationViewModel) {
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        modifier = Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("SHERLOCK", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -114,7 +116,10 @@ fun InvestigationScreen(viewModel: InvestigationViewModel) {
                     style = MaterialTheme.typography.bodySmall
                 )
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Button(onClick = { error = viewModel.startSearch(usernames) }) {
                         Text("Search")
                     }
@@ -134,7 +139,10 @@ fun InvestigationScreen(viewModel: InvestigationViewModel) {
 
         selected?.let { investigation ->
             InvestigationProgress(investigation, workState, viewModel.siteCount)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 listOf("txt", "csv", "json", "html").forEach { format ->
                     OutlinedButton(
                         onClick = {
@@ -155,22 +163,26 @@ fun InvestigationScreen(viewModel: InvestigationViewModel) {
             Text("Investigation history", style = MaterialTheme.typography.titleLarge)
             LazyColumn(modifier = Modifier.height(220.dp)) {
                 items(investigations, key = { it.id }) { investigation ->
-                OutlinedButton(
-                    onClick = { viewModel.select(investigation.id) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        "${investigation.usernames} · ${investigation.state} · ${investigation.checkedCount} checked",
+                    OutlinedButton(
+                        onClick = { viewModel.select(investigation.id) },
                         modifier = Modifier.fillMaxWidth()
-                    )
+                    ) {
+                        Text(
+                            "${investigation.usernames} · ${investigation.state} · ${investigation.checkedCount} checked",
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
-                }
+            }
             OutlinedButton(onClick = { viewModel.clearHistory() }) { Text("Delete all local history") }
         }
 
         if (selected != null) {
             Text("Results (${results.size})", style = MaterialTheme.typography.titleLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 listOf("ALL", "FOUND", "NOT_FOUND", "ERROR", "INCONCLUSIVE").forEach { status ->
                     FilterChip(selected = filter == status, onClick = { filter = status }, label = {
                         Text(status.replace('_', ' ').lowercase().replaceFirstChar(Char::uppercase))
@@ -230,9 +242,24 @@ private fun SettingsCard(viewModel: InvestigationViewModel, darkTheme: Boolean) 
     Card {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Search settings", style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(timeout, { timeout = it; it.toIntOrNull()?.let { n -> viewModel.updateSetting("timeout", n) } }, label = { Text("Timeout (seconds)") })
-            OutlinedTextField(concurrency, { concurrency = it; it.toIntOrNull()?.let { n -> viewModel.updateSetting("concurrency", n) } }, label = { Text("Concurrent requests (max 20)") })
-            OutlinedTextField(delay, { delay = it; it.toLongOrNull()?.let(viewModel::updateDelay) }, label = { Text("Delay between requests (ms)") })
+            OutlinedTextField(
+                timeout,
+                { timeout = it; it.toIntOrNull()?.let { n -> viewModel.updateSetting("timeout", n) } },
+                label = { Text("Timeout (seconds)") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                concurrency,
+                { concurrency = it; it.toIntOrNull()?.let { n -> viewModel.updateSetting("concurrency", n) } },
+                label = { Text("Concurrent requests (max 20)") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                delay,
+                { delay = it; it.toLongOrNull()?.let(viewModel::updateDelay) },
+                label = { Text("Delay between requests (ms)") },
+                modifier = Modifier.fillMaxWidth()
+            )
             OutlinedButton(onClick = viewModel::toggleTheme) {
                 Text(if (darkTheme) "Switch to light theme" else "Switch to dark theme")
             }
