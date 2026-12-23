@@ -43,5 +43,9 @@ tests/.excluded_sites
 # MacOS Folder Metadata File
 .DS_Store
 
+# Preserve Android sources alongside the Python project's ignored src/ output.
+!android/app/src/
+!android/app/src/**
+
 # Vim swap files
 *.swp
